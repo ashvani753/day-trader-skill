@@ -1,0 +1,53 @@
+name: Daily setup scan
+
+on:
+  schedule:
+    # 01:00 UTC Tue-Sat = 6:30 AM IST, after each US session (Mon-Fri) has closed
+    - cron: "0 1 * * 2-6"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build the stock universe
+        run: python3 trader-scanner/scan.py universe
+
+      - name: Run the daily scan
+        # exit code 1 just means "no setups found", so don't fail the job on it
+        run: python3 trader-scanner/scan.py daily --show 0 || true
+
+      - name: Write the report
+        id: report
+        run: echo "path=$(python3 scripts/daily_report.py)" >> "$GITHUB_OUTPUT"
+
+      - name: Show it on the run page
+        run: cat "${{ steps.report.outputs.path }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the report to the repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add reports/
+          git commit -m "Daily scan report $(date -u +%F)" || echo "nothing to commit"
+          git push
+
+      - name: Post it as an issue (sends you a GitHub notification)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --title "Daily scan $(date -u +%F)" \
+            --body-file "${{ steps.report.outputs.path }}" \
+            || echo "Issues are off for this repo; turn them on in Settings to get notifications."
